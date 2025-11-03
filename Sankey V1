@@ -1,0 +1,185 @@
+myChart.showLoading();
+
+// ---- Years in chronological order (top -> bottom) ----
+const years = [
+  "2011","2012","2013","2014","2015","2016","2017",
+  "2018","2019","2020","2021","2022","2023","2024"
+];
+
+// ---- Project counts per year ----
+const projectCounts = {
+  "2011":3, "2012":3, "2013":5, "2014":2, "2015":4, "2016":6, "2017":3,
+  "2018":3, "2019":3, "2020":5, "2021":3, "2022":2, "2023":2, "2024":3
+};
+
+// ---- Status per project (booleans) ----
+// If a project is missing here, it will default to `false` for all fields.
+const status = {
+  // EXAMPLES (add/keep your real data here)
+  "2011-1": { pub:true,  pat:true,  lic:true,  dev:true,  launch:true  },
+  "2011-2": { pub:true,  pat:false, lic:false, dev:false, launch:false },
+  "2011-3": { pub:false, pat:false, lic:false, dev:false, launch:false },
+  // ...
+};
+
+// ---------- Build Sankey nodes & links ----------
+const nodes = [];
+const links = [];
+
+// Stage nodes (single shared nodes per stage)
+const STAGES = [
+  { name: "Published",       depth: 1 },
+  { name: "Not Published",   depth: 1 },
+  { name: "Patent Filed",    depth: 2 },
+  { name: "No Patent",       depth: 2 },
+  { name: "Licensed",        depth: 3 },
+  { name: "Not Licensed",    depth: 3 },
+  { name: "Product Development", depth: 4 },
+  { name: "No Dev",          depth: 4 },
+  { name: "Market Launch",   depth: 5 },
+  { name: "No Launch",       depth: 5 },
+  { name: "Final",           depth: 6 }
+];
+
+// Add Year nodes (depth 0) in the exact order of the `years` array
+for (const y of years) {
+  nodes.push({ name: y, depth: 0 });
+}
+
+// Add shared stage nodes
+for (const s of STAGES) {
+  nodes.push({ name: s.name, depth: s.depth });
+}
+
+// Helper to safely get project status with defaults
+function getProjectStatus(year, idx) {
+  const key = `${year}-${idx}`;
+  const s = status[key] || {};
+  return {
+    pub: !!s.pub,
+    pat: !!s.pat,
+    lic: !!s.lic,
+    dev: !!s.dev,
+    launch: !!s.launch
+  };
+}
+
+// Build links for every project as a continuous chain ending at "Final"
+for (const year of years) {
+  const count = projectCounts[year] || 0;
+  for (let i = 1; i <= count; i++) {
+    const s = getProjectStatus(year, i);
+    const projectLabel = `${year} #${i}`;
+
+    // 1) Year -> Published / Not Published
+    const firstTarget = s.pub ? "Published" : "Not Published";
+    links.push({
+      source: year,
+      target: firstTarget,
+      value: 1,
+      projectLabel // Only label the first edge for readability
+    });
+
+    if (!s.pub) {
+      // Not Published -> Final
+      links.push({ source: "Not Published", target: "Final", value: 1 });
+      continue;
+    }
+
+    // 2) Published -> Patent Filed / No Patent
+    const patentTarget = s.pat ? "Patent Filed" : "No Patent";
+    links.push({ source: "Published", target: patentTarget, value: 1 });
+
+    if (!s.pat) {
+      // No Patent -> Final
+      links.push({ source: "No Patent", target: "Final", value: 1 });
+      continue;
+    }
+
+    // 3) Patent Filed -> Licensed / Not Licensed
+    const licenseTarget = s.lic ? "Licensed" : "Not Licensed";
+    links.push({ source: "Patent Filed", target: licenseTarget, value: 1 });
+
+    if (!s.lic) {
+      // Not Licensed -> Final
+      links.push({ source: "Not Licensed", target: "Final", value: 1 });
+      continue;
+    }
+
+    // 4) Licensed -> Product Development / No Dev
+    const devTarget = s.dev ? "Product Development" : "No Dev";
+    links.push({ source: "Licensed", target: devTarget, value: 1 });
+
+    if (!s.dev) {
+      // No Dev -> Final
+      links.push({ source: "No Dev", target: "Final", value: 1 });
+      continue;
+    }
+
+    // 5) Product Development -> Market Launch / No Launch
+    const launchTarget = s.launch ? "Market Launch" : "No Launch";
+    links.push({ source: "Product Development", target: launchTarget, value: 1 });
+
+    // 6) Always terminate at Final
+    links.push({ source: launchTarget, target: "Final", value: 1 });
+  }
+}
+
+// ---------- ECharts option ----------
+const option = {
+  tooltip: {
+    trigger: 'item'
+  },
+  series: [{
+    type: 'sankey',
+    orient: 'vertical',            // Rotate so stages flow top->bottom
+    nodeAlign: 'justify',          // Keep columns aligned
+    layoutIterations: 64,
+    nodeGap: 12,
+    nodeWidth: 20,
+    data: nodes,
+    links: links,
+
+    // Ensure the years (depth 0) appear top->bottom exactly per `years`
+    nodeSort: function (a, b) {
+      if (a.depth === 0 && b.depth === 0) {
+        return years.indexOf(a.name) - years.indexOf(b.name);
+      }
+      // Keep default order for other depths
+      return 0;
+    },
+
+    emphasis: { focus: 'adjacency' },
+    focusNodeAdjacency: true,
+
+    label: {
+      show: true
+    },
+
+    edgeLabel: {
+      show: true,
+      formatter: function (params) {
+        return params.data && params.data.projectLabel ? params.data.projectLabel : '';
+      }
+    },
+
+    lineStyle: {
+      curveness: 0.5,
+      opacity: 0.5
+    },
+
+    // Explicit depth styling (optional, but helps keep columns crisp)
+    levels: [
+      { depth: 0, itemStyle: {}, lineStyle: {} }, // Years
+      { depth: 1, itemStyle: {}, lineStyle: {} }, // Published / Not Published
+      { depth: 2, itemStyle: {}, lineStyle: {} }, // Patent
+      { depth: 3, itemStyle: {}, lineStyle: {} }, // Licensed
+      { depth: 4, itemStyle: {}, lineStyle: {} }, // Dev
+      { depth: 5, itemStyle: {}, lineStyle: {} }, // Launch
+      { depth: 6, itemStyle: {}, lineStyle: {} }  // Final
+    ]
+  }]
+};
+
+myChart.setOption(option);
+myChart.hideLoading();
